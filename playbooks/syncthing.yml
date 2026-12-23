@@ -1,0 +1,7 @@
+---
+- name: Actualizar Syncthing en un Swarm existente
+  hosts: container[0]
+  become: true
+  gather_facts: false
+  roles:
+    - syncthing

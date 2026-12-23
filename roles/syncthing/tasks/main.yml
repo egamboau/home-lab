@@ -1,0 +1,48 @@
+---
+- name: Exigir un servidor de almacenamiento para Syncthing
+  ansible.builtin.assert:
+    that:
+      - groups.get('storage', []) | length > 0
+    fail_msg: Syncthing requiere al menos un host storage en el inventario.
+
+- name: Desplegar Syncthing con almacenamiento NFS
+  community.docker.docker_swarm_service:
+    name: syncthing
+    image: syncthing/syncthing:1
+    user: '1000:1000'
+    networks: []
+    env:
+      STHOMEDIR: /var/syncthing/.syncthing
+    mounts:
+      # Docker conserva las opciones de volúmenes existentes; usar un nombre nuevo migra el montaje.
+      - source: syncthing-backup-nfs41
+        target: /var/syncthing
+        type: volume
+        no_copy: true
+        driver_config:
+          name: local
+          options:
+            type: nfs
+            o: "addr={{ hostvars[groups['storage'][0]].ansible_host }},nfsvers=4.1,rw,hard"
+            device: ':/mnt/data/Backup'
+    publish:
+      - target_port: 8384
+        published_port: 8384
+      - target_port: 22000
+        published_port: 22000
+        protocol: tcp
+      - target_port: 22000
+        published_port: 22000
+        protocol: udp
+      - target_port: 21027
+        published_port: 21027
+        protocol: udp
+    mode: replicated
+    replicas: 1
+    update_config:
+      order: stop-first
+      failure_action: rollback
+    restart_config:
+      condition: any
+      delay: 5s
+    state: present

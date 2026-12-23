@@ -88,6 +88,10 @@
       ansible.builtin.include_role:
         name: jenkins
 
+    - name: Desplegar Syncthing
+      ansible.builtin.include_role:
+        name: syncthing
+
     - name: Obtener el token para incorporar workers
       community.docker.docker_swarm_info:
       register: swarm_info

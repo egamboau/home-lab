@@ -45,6 +45,24 @@
         group: '1000'
         mode: '0770'
 
+    - name: Comprobar el directorio Backup existente
+      ansible.builtin.stat:
+        path: /mnt/data/Backup
+      register: syncthing_backup_directory
+
+    - name: Exigir el directorio Backup existente
+      ansible.builtin.assert:
+        that: syncthing_backup_directory.stat.isdir | default(false)
+        fail_msg: Crea /mnt/data/Backup con permisos de lectura y escritura para UID/GID 1000.
+
+    - name: Crear el directorio de configuración de Syncthing
+      ansible.builtin.file:
+        path: /mnt/data/Backup/.syncthing
+        state: directory
+        owner: '1000'
+        group: '1000'
+        mode: '0700'
+
     - name: Usar NFSv4 por TCP
       ansible.builtin.copy:
         dest: /etc/nfs.conf.d/home-server.conf

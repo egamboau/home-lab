@@ -327,9 +327,46 @@ la retirada de discos requiere migrar sus datos y montajes explícitamente.
 
 Docker conserva imágenes y capas en `/var/lib/docker`, fuera de mergerfs. Las
 apps podrán usar bind mounts de `/mnt/data`; conserva bases de datos en un
-filesystem local apropiado para la aplicación. No se despliegan aplicaciones
-de usuario; `cloudflared`, Jenkins y el registro son servicios base.
+filesystem local apropiado para la aplicación.
 No se abre el firewall: mantén los puertos de Swarm dentro de tu red de confianza.
+
+Syncthing se despliega como una sola réplica de Swarm con UID/GID `1000:1000`.
+No se conecta a `public-ingress` ni a Cloudflare Tunnel. Sus puertos publicados
+son accesibles desde la LAN mediante la IP de cualquier nodo `container`.
+El routing mesh usa la red `ingress` propia de Docker, distinta de `public-ingress`.
+Antes de ejecutar el playbook, crea `/mnt/data/Backup` en el pool con permisos de
+lectura y escritura para ese usuario y grupo. El primer host `storage` del
+inventario proporciona el NFS usando su `ansible_host`; debe ser una dirección
+alcanzable y resoluble desde todos los nodos `container`. El volumen monta
+`/mnt/data/Backup` en `/var/syncthing`; la identidad y configuración persisten
+en `/mnt/data/Backup/.syncthing`, con permisos `0700`. No compartas esta carpeta
+de configuración como carpeta sincronizada.
+
+El volumen `syncthing-backup-nfs41` fija NFS 4.1. Las pruebas de creación de
+temporales fallaron con NFS 4.0 y funcionaron con 4.1 y 4.2. Se usa un nombre
+nuevo para evitar reutilizar las opciones del volumen anterior
+`syncthing-backup`; ambos apuntan al mismo directorio del servidor y no se
+eliminan datos ni configuración durante el cambio. La réplica anterior se
+detiene antes de arrancar la nueva.
+
+Para actualizar solo Syncthing cuando Swarm y NFS ya están configurados:
+
+```sh
+ansible-playbook playbooks/syncthing.yml --ask-become-pass
+```
+
+Abre `http://<IP_DE_UN_NODO_CONTAINER>:8384`, configura inmediatamente usuario
+y contraseña para la interfaz y añade los dispositivos y carpetas del SBC y
+RetroArch. Usa rutas bajo `/var/syncthing` para las carpetas de destino y, si
+quieres que el servidor solo reciba cambios, elige «Receive Only» para cada
+carpeta. Syncthing sincroniza borrados; configura versionado de archivos o
+mantén copias independientes si necesitas recuperar archivos borrados. Permite
+TCP 8384 para la administración únicamente desde tu red de confianza, TCP y UDP
+22000 para conexiones entre dispositivos y UDP 21027 para descubrimiento local.
+El GUI se publica en todos los nodos mediante el routing mesh y empieza sin
+autenticación; limita su acceso antes de desplegarlo. El descubrimiento local
+puede no funcionar a través de Swarm o entre subredes; usa direcciones explícitas
+o descubrimiento global cuando sea necesario.
 
 NFS exporta `/mnt/data` con lectura/escritura únicamente a las IPv4
 `swarm_advertise_addr` de los hosts `container`. Deben ser las IP de origen
@@ -343,6 +380,7 @@ El playbook crea y exporta `/mnt/data/tournament` con UID/GID `1000:1000`, modo
 `0770` y `no_root_squash`; puede montarse directamente usando
 `device: ":/mnt/data/tournament"`. Solo concede acceso a los hosts `container`
 del inventario, pero root remoto conserva privilegios root dentro de ese export.
+También exporta `/mnt/data/Backup` a los mismos hosts para Syncthing.
 
 Para activar NFS sobre el pool existente, primero ejecuta:
 
@@ -361,6 +399,16 @@ El reinicio aplica `noforget,inodecalc=path-hash`, requeridos para
 El playbook actualiza fstab sin desmontar un pool en uso. `noforget` aumenta
 el consumo de memoria al recordar los archivos visitados. En instalaciones
 nuevas las opciones se aplican al primer montaje.
+
+La creación de temporales por NFS 4.0 sobre mergerfs 2.40.2 falló con permisos
+denegados y dejó archivos de modo `000`; NFS 4.1 y 4.2 superaron la misma prueba.
+La opción `nfsopenhack=all` no resolvió este caso y no se habilita en el pool.
+Si se habilitó durante el diagnóstico, ejecuta el playbook de storage para
+retirarla de fstab y desactívala en el pool activo sin reiniciar:
+
+```sh
+sudo setfattr -n user.mergerfs.nfsopenhack -v off /mnt/data/.mergerfs
+```
 
 En cada stack, usa un volumen NFS con el driver local de Docker, que lo monta
 en el nodo donde se ejecute el servicio; no necesitas bind mounts locales:
@@ -381,7 +429,7 @@ volumes:
     driver: local
     driver_opts:
       type: nfs
-      o: "addr=<IP_STORAGE>,nfsvers=4,rw,hard"
+      o: "addr=<IP_STORAGE>,nfsvers=4.1,rw,hard"
       device: ":/mnt/data"
 ```
 
@@ -389,14 +437,14 @@ Sustituye los placeholders antes de desplegar. El ejemplo sigue el
 [driver NFS de Docker](https://docs.docker.com/engine/storage/volumes/).
 Usa UID/GID numéricos con permisos sobre los datos (consulta `id nas-user` y
 `getent group jenkins` en storage); NFS no aplica el `force group` de Samba.
-Root remoto conserva privilegios root en ambos exports mediante
+Root remoto conserva privilegios root en los exports mediante
 `no_root_squash`. La autorización por IP confía en los hosts de la LAN; no
 identifica cada container ni cifra el tráfico.
 Evita escrituras simultáneas al mismo archivo por Samba, NFS y acceso local.
 El storage sigue siendo un punto único de fallo; NFS comparte, no replica.
 Comprueba `sudo exportfs -v` en storage y lectura/escritura desde un servicio
 con el UID/GID real antes de mover aplicaciones. Los clientes se preparan con
-`nfs-common`, pero el playbook no despliega servicios ni monta encima del pool.
+`nfs-common`; Syncthing monta el export mediante un volumen Docker.
 
 Para agregar servidores, decláralos en el grupo correspondiente con sus propias
 variables de conexión, IP LAN y, para `storage`, discos. Al agregar workers,
